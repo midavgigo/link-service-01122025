@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Отправка ссылок</title>
+</head>
+<body>
+    <div>
+        <h2>Форма 1: Отправка ссылок как массива строк</h2>
+        <form id="linksForm">
+            <label for="links">Введите ссылки через запятую:</label><br>
+            <textarea 
+                id="links" 
+                rows="5" 
+                cols="50" 
+                placeholder="https://example1.com, https://example2.com, https://example3.com"
+                required
+            ></textarea>
+            <br><br>
+            <button type="submit">Отправить ссылки</button>
+        </form>
+    </div>
+
+    <div>
+        <h2>Форма 2: Отправка link_list как массива чисел (получение PDF)</h2>
+        <form id="numbersForm">
+            <label for="numbers">Введите числа через запятую:</label><br>
+            <textarea 
+                id="numbers" 
+                rows="3" 
+                cols="50" 
+                placeholder="1, 2, 3, 4, 5"
+                required
+            ></textarea>
+            <br><br>
+            <button type="submit">Получить PDF</button>
+        </form>
+    </div>
+
+    <div id="result"></div>
+    
+    <div id="pdfViewerContainer" style="display: none;">
+        <h3>Полученный PDF документ:</h3>
+        <button onclick="downloadPDF()">Скачать PDF</button>
+        <iframe id="pdfViewer" width="100%" height="600px"></iframe>
+    </div>
+
+    <script>
+        let pdfBlob = null;
+        let pdfFilename = 'document.pdf';
+
+        const handleErrorResponse = async (response) => {
+            if (!response.ok) {
+                let errorMessage = `HTTP ошибка! Статус: ${response.status}`;
+                
+                try {
+                    const errorData = await response.json();
+                    if (errorData.error) {
+                        errorMessage = errorData.error;
+                    } else if (errorData.detail) {
+                        errorMessage = errorData.detail;
+                    } else if (errorData.message) {
+                        errorMessage = errorData.message;
+                    }
+                } catch {
+                    const statusMessages = {
+                        400: 'Некорректный запрос',
+                        401: 'Требуется авторизация',
+                        403: 'Доступ запрещен',
+                        404: 'Ресурс не найден',
+                        500: 'Внутренняя ошибка сервера',
+                        502: 'Ошибка шлюза',
+                        503: 'Сервис недоступен',
+                        504: 'Таймаут шлюза'
+                    };
+                    
+                    errorMessage = statusMessages[response.status] || `HTTP ошибка! Статус: ${response.status}`;
+                }
+                
+                throw new Error(errorMessage);
+            }
+            return response;
+        };
+
+        document.getElementById('linksForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            const linksText = document.getElementById('links').value;
+            const linksArray = linksText.split(',')
+                .map(link => link.trim())
+                .filter(link => link.length > 0);
+            
+            const requestData = { links: linksArray };
+            
+            fetch('/links', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(requestData)
+            })
+            .then(handleErrorResponse)
+            .then(response => response.json())
+            .then(data => {
+                document.getElementById('result').innerHTML = 
+                    `<h3>Результат (форма 1):</h3>
+                     <p>Отправленные данные: <code>${JSON.stringify(requestData)}</code></p>
+                     <p>Ответ от сервера: <code>${JSON.stringify(data)}</code></p>`;
+                document.getElementById('pdfViewerContainer').style.display = 'none';
+            })
+            .catch(error => {
+                document.getElementById('result').innerHTML = 
+                    `<h3>Ошибка:</h3>
+                     <p style="color: red;">${error.message}</p>
+                     <p>Отправленные данные: <code>${JSON.stringify(requestData)}</code></p>`;
+                document.getElementById('pdfViewerContainer').style.display = 'none';
+            });
+        });
+
+        document.getElementById('numbersForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            const numbersText = document.getElementById('numbers').value;
+            const numbersArray = numbersText.split(',')
+                .map(num => num.trim())
+                .filter(num => num.length > 0)
+                .map(num => {
+                    const parsed = parseInt(num);
+                    return isNaN(parsed) ? num : parsed;
+                });
+            
+            const requestData = { links_list: numbersArray };
+            
+            document.getElementById('result').innerHTML = 
+                `<h3>Загрузка PDF...</h3>
+                 <p>Отправленные данные: <code>${JSON.stringify(requestData)}</code></p>`;
+            
+            fetch('/links', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(requestData)
+            })
+            .then(handleErrorResponse)
+            .then(response => {
+                const contentDisposition = response.headers.get('Content-Disposition');
+                if (contentDisposition) {
+                    const match = contentDisposition.match(/filename="(.+)"/);
+                    if (match) pdfFilename = match[1];
+                }
+                
+                return response.blob();
+            })
+            .then(blob => {
+                if (blob.type !== 'application/pdf') {
+                    throw new Error(`Ожидался PDF, но получен: ${blob.type}`);
+                }
+                
+                pdfBlob = blob;
+                const pdfUrl = URL.createObjectURL(blob);
+                document.getElementById('pdfViewer').src = pdfUrl;
+                document.getElementById('pdfViewerContainer').style.display = 'block';
+                
+                document.getElementById('result').innerHTML = 
+                    `<h3>PDF успешно получен!</h3>
+                     <p>Отправленные данные: <code>${JSON.stringify(requestData)}</code></p>
+                     <p>Размер файла: ${(blob.size / 1024).toFixed(2)} КБ</p>
+                     <p>Имя файла: ${pdfFilename}</p>`;
+            })
+            .catch(error => {
+                document.getElementById('result').innerHTML = 
+                    `<h3>Ошибка при получении PDF:</h3>
+                     <p style="color: red;">${error.message}</p>
+                     <p>Отправленные данные: <code>${JSON.stringify(requestData)}</code></p>`;
+                document.getElementById('pdfViewerContainer').style.display = 'none';
+            });
+        });
+
+        function downloadPDF() {
+            if (!pdfBlob) {
+                alert('PDF не загружен');
+                return;
+            }
+            
+            const downloadUrl = URL.createObjectURL(pdfBlob);
+            const a = document.createElement('a');
+            a.href = downloadUrl;
+            a.download = pdfFilename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(downloadUrl), 100);
+        }
+    </script>
+</body>
+</html>
